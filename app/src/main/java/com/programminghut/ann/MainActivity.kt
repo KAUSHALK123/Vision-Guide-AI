@@ -9,6 +9,7 @@ import android.graphics.*
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.*
@@ -60,6 +61,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvAliaTranscription: TextView
     
     private lateinit var cameraDevice: CameraDevice
+    private var captureSession: CameraCaptureSession? = null
+    private var isTorchOn: Boolean = false
     private lateinit var handler: Handler
     private lateinit var cameraManager: CameraManager
     private var model: SsdMobilenetV11Metadata1? = null
@@ -98,6 +101,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var isAliaActive = false 
     private var forceAliaProcess = false
     private var toneGenerator: ToneGenerator? = null
+    private var clearFramesCount = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -185,7 +189,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 
                 handler.post {
                     try {
-                        val isBlocked = checkCameraBlockage(currentBitmap)
+                        val avgBrightness = getAverageBrightness(currentBitmap)
+                        val isBlocked = checkCameraBlockage(currentBitmap) || avgBrightness < 40f
 
                         var image = TensorImage.fromBitmap(currentBitmap)
                         image = imageProcessor.process(image)
@@ -200,6 +205,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                         for (i in scores.indices) {
                             if (scores[i] > 0.35f) {
+                                val confidence = scores[i]
                                 var label = if (classes[i].toInt() in labels.indices) labels[classes[i].toInt()] else "Obstacle"
                                 if (label == "???") label = "Obstacle"
                                 
@@ -210,10 +216,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                                 
                                 if (isHighRisk) {
                                     val riskScore = riskEngine.assessRisk(label, rect, distance)
-                                    instantaneousObstacles.add(VisionObstacle(label, rect, distance, riskScore + 100f)) 
+                                    instantaneousObstacles.add(VisionObstacle(label, rect, distance, riskScore + 100f, confidence)) 
                                 } else if (distance < 12.0f) {
                                     val riskScore = riskEngine.assessRisk(label, rect, distance)
-                                    instantaneousObstacles.add(VisionObstacle(label, rect, distance, riskScore))
+                                    instantaneousObstacles.add(VisionObstacle(label, rect, distance, riskScore, confidence))
                                 }
                             }
                         }
@@ -222,14 +228,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         latestTrackedObstacles = trackedObstacles
                         currentDetectedRoom = roomRecognizer.processDetections(trackedObstacles)
 
+                        val isWall = trackedObstacles.isEmpty() && isBlankSurface(currentBitmap)
+
                         val prediction = predictor.predict(trackedObstacles)
-                        val plan = pathPlanner.planPath(trackedObstacles)
+                        var rawPlan = if (isBlocked || isWall) {
+                            PathPlan(0f, 1.0f, Action.STOP_IMMEDIATELY, FloatArray(0), true)
+                        } else {
+                            pathPlanner.planPath(trackedObstacles)
+                        }
+
+                        // 1 second (~25 frames) of consecutive clear frames required for GREEN lane (Action.MOVE_FORWARD)
+                        if (rawPlan.suggestedAction == Action.STOP_IMMEDIATELY || rawPlan.isCollisionImminent || isBlocked || isWall) {
+                            clearFramesCount = 0
+                        } else if (rawPlan.suggestedAction == Action.MOVE_FORWARD) {
+                            clearFramesCount++
+                            if (clearFramesCount < 25) {
+                                rawPlan = rawPlan.copy(suggestedAction = Action.PROCEED_CAREFULLY)
+                            }
+                        } else {
+                            clearFramesCount = 0
+                        }
+
+                        val plan = rawPlan
                         latestPlan = plan
 
                         val isAliaBusy = isAliaActive || (tts?.isSpeaking == true) || (aliaUi.visibility == View.VISIBLE)
-                        val primaryObstacle = trackedObstacles.maxByOrNull { it.riskScore }
+                        val spokenObstacles = trackedObstacles.filter { it.confidence >= 0.5f && it.framesSeen >= 3 }
+                        val primaryObstacle = spokenObstacles.maxByOrNull { it.riskScore }
                         
-                        guidanceManager.provideGuidance(plan, primaryObstacle, trackedObstacles, prediction, isBlocked, currentDetectedRoom, isAliaBusy)
+                        guidanceManager.provideGuidance(plan, primaryObstacle, spokenObstacles, prediction, isBlocked, isWall, currentDetectedRoom, isAliaBusy)
                         
                         val maxHazard = riskEngine.getHazardLevel(primaryObstacle?.riskScore ?: 0f)
                         if (!isAliaBusy) {
@@ -300,11 +327,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         when {
+            text.contains("what's ahead") || text.contains("what is ahead") || text.contains("ahead") -> {
+                val validObstacles = latestTrackedObstacles.filter { it.confidence >= 0.5f && it.framesSeen >= 3 }
+                guidanceManager.announceScene(validObstacles, latestPlan ?: PathPlan(0f, 1f, Action.MOVE_FORWARD, FloatArray(0)))
+            }
+            text.contains("repeat") -> {
+                guidanceManager.repeatLastAnnouncement()
+            }
+            text.contains("torch on") || text.contains("flash on") || text.contains("light on") || text.contains("turn on torch") -> {
+                toggleTorch(true)
+                speakWithAlia("Torch turned on.", "TORCH_ON")
+            }
+            text.contains("torch off") || text.contains("flash off") || text.contains("light off") || text.contains("turn off torch") -> {
+                toggleTorch(false)
+                speakWithAlia("Torch turned off.", "TORCH_OFF")
+            }
+            text.contains("call friend") || text.contains("call contact") -> {
+                deactivateAlia()
+                handleVoiceEmergencyCall()
+            }
+            text.contains("help") -> {
+                speakWithAlia("Available commands are: what's ahead, repeat, torch on, torch off, call friend, and emergency.", "HELP_COMMANDS")
+            }
             text.contains("house") || text.contains("inside") || text.contains("reached home") || text.contains("guide me") || text.contains("take me to") || text.contains("where am i") || text.contains("marked locations") || text.contains("home map") -> {
                 deactivateAlia()
                 handleIndoorGuidanceVoiceCommand(text)
             }
-            text.contains("emergency") || text.contains("sos") || text.contains("call contact") || (text.contains("need") && text.contains("help")) -> {
+            text.contains("emergency") || text.contains("sos") || (text.contains("need") && text.contains("help")) -> {
                 deactivateAlia()
                 handleVoiceEmergencyCall()
             }
@@ -680,7 +729,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val captureRequest = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                 captureRequest.addTarget(surface)
                 cameraDevice.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
-                    override fun onConfigured(p0: CameraCaptureSession) { p0.setRepeatingRequest(captureRequest.build(), null, null) }
+                    override fun onConfigured(p0: CameraCaptureSession) {
+                        captureSession = p0
+                        p0.setRepeatingRequest(captureRequest.build(), null, null)
+                    }
                     override fun onConfigureFailed(p0: CameraCaptureSession) {}
                 }, handler)
             }
@@ -715,5 +767,60 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
         return (if (count > 0) total / count else 255) < 15
+    }
+
+    fun toggleTorch(enable: Boolean) {
+        try {
+            isTorchOn = enable
+            val session = captureSession ?: return
+            val st = textureView.surfaceTexture ?: return
+            val surface = Surface(st)
+            val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            builder.addTarget(surface)
+            if (enable) {
+                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+            } else {
+                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+            }
+            session.setRepeatingRequest(builder.build(), null, handler)
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Error toggling torch", e)
+        }
+    }
+
+    private fun getAverageBrightness(bitmap: Bitmap): Float {
+        val step = 40; var total = 0L; var count = 0
+        for (y in 0 until bitmap.height step step) {
+            for (x in 0 until bitmap.width step step) {
+                val p = bitmap.getPixel(x, y)
+                total += (0.299 * Color.red(p) + 0.587 * Color.green(p) + 0.114 * Color.blue(p)).toLong()
+                count++
+            }
+        }
+        return if (count > 0) total.toFloat() / count else 255f
+    }
+
+    private fun isBlankSurface(bitmap: Bitmap): Boolean {
+        val startX = (bitmap.width * 0.25).toInt()
+        val endX = (bitmap.width * 0.75).toInt()
+        val startY = (bitmap.height * 0.25).toInt()
+        val endY = (bitmap.height * 0.75).toInt()
+        val step = 20
+
+        var totalEdgeDiff = 0L
+        var count = 0
+
+        for (y in startY until endY step step) {
+            for (x in startX until endX - step step step) {
+                val p1 = bitmap.getPixel(x, y)
+                val p2 = bitmap.getPixel(x + step, y)
+                val gray1 = (0.299 * Color.red(p1) + 0.587 * Color.green(p1) + 0.114 * Color.blue(p1)).toInt()
+                val gray2 = (0.299 * Color.red(p2) + 0.587 * Color.green(p2) + 0.114 * Color.blue(p2)).toInt()
+                totalEdgeDiff += Math.abs(gray1 - gray2)
+                count++
+            }
+        }
+        val avgEdgeDiff = if (count > 0) totalEdgeDiff.toFloat() / count else 255f
+        return avgEdgeDiff < 4.5f
     }
 }

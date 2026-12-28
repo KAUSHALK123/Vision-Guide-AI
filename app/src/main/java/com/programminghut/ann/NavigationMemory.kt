@@ -20,7 +20,8 @@ class NavigationMemory {
         var velocityX: Float = 0f,
         var velocityY: Float = 0f,
         var firstSeen: Long = System.currentTimeMillis(),
-        var framesSeen: Int = 1
+        var framesSeen: Int = 1,
+        var confidence: Float = 0.5f
     )
 
     private val trackedItems = mutableMapOf<String, TrackedObstacle>()
@@ -82,12 +83,13 @@ class NavigationMemory {
                 bestMatch.rect = newObs.rect
                 bestMatch.distance = newObs.distance
                 bestMatch.riskScore = newObs.riskScore
+                bestMatch.confidence = newObs.confidence
                 bestMatch.lastSeen = now
                 bestMatch.framesSeen++
                 matchedIds.add(bestMatch.id)
             } else {
                 val newId = UUID.randomUUID().toString()
-                val newItem = TrackedObstacle(newId, newObs.label, newObs.rect, newObs.distance, newObs.riskScore, now)
+                val newItem = TrackedObstacle(newId, newObs.label, newObs.rect, newObs.distance, newObs.riskScore, now, confidence = newObs.confidence)
                 trackedItems[newId] = newItem
                 matchedIds.add(newId)
             }

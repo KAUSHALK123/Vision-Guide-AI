@@ -10,7 +10,8 @@ data class VisionObstacle(
     val label: String,
     val rect: RectF,
     val distance: Float,
-    val riskScore: Float
+    val riskScore: Float,
+    val confidence: Float = 0.5f
 )
 
 enum class Action { MOVE_FORWARD, STEER_LEFT, STEER_RIGHT, STOP_IMMEDIATELY, PROCEED_CAREFULLY }

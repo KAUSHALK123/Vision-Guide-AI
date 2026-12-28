@@ -125,7 +125,7 @@ class AliaAgent {
 
     private fun callGroq(prompt: String, systemPrompt: String): String? {
         val messages = listOf(ChatMessage("system", systemPrompt), ChatMessage("user", prompt))
-        val requestBody = ChatRequest(model = "llama-3.3-70b-versatile", messages = messages)
+        val requestBody = ChatRequest(model = "openai/gpt-oss-120b", messages = messages)
         
         val request = Request.Builder()
             .url("https://api.groq.com/openai/v1/chat/completions")
@@ -137,14 +137,17 @@ class AliaAgent {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string() ?: return null
                 if (!response.isSuccessful) {
-                    Log.e(TAG, "Groq API HTTP Error ${response.code}: $body")
+                    Log.e(TAG, "API HTTP Error ${response.code}: $body")
                     return null
                 }
                 val chatResponse = gson.fromJson(body, ChatResponse::class.java)
+                if (chatResponse.error != null) {
+                    Log.e(TAG, "API Error message: ${chatResponse.error.message}")
+                }
                 chatResponse.choices?.firstOrNull()?.message?.content?.trim()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Groq API Network Error: ${e.message}")
+            Log.e(TAG, "API Network Error: ${e.message}", e)
             null
         }
     }

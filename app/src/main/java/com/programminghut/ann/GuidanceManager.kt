@@ -47,13 +47,19 @@ class GuidanceManager(private val tts: TextToSpeech?) {
         allObstacles: List<NavigationMemory.TrackedObstacle>,
         prediction: CollisionPredictor.Prediction,
         isCameraBlocked: Boolean = false,
+        isWall: Boolean = false,
         currentRoom: BlueprintManager.Room? = null,
         isUserTalking: Boolean = false
     ) {
         val currentTime = System.currentTimeMillis()
         
         if (isCameraBlocked) {
-            speak("Camera obstructed. Check lens.", currentTime, isCritical = true)
+            speak("I can't see, please stop.", currentTime, isCritical = true)
+            return
+        }
+
+        if (isWall) {
+            speak("Path not confirmed.", currentTime, isCritical = true)
             return
         }
 
@@ -206,6 +212,12 @@ class GuidanceManager(private val tts: TextToSpeech?) {
     private fun calculatePan(obs: NavigationMemory.TrackedObstacle?): Float {
         if (obs == null) return 0f
         return ((obs.rect.centerX() - 0.5f) * 2.0f).coerceIn(-1.0f, 1.0f)
+    }
+
+    fun repeatLastAnnouncement() {
+        val msg = if (lastAnnouncement.isNotEmpty()) lastAnnouncement else "No previous message to repeat."
+        val params = Bundle()
+        tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, params, UUID.randomUUID().toString())
     }
 
     private fun speak(message: String, time: Long, isCritical: Boolean = false, pan: Float = 0f) {
