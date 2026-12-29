@@ -18,8 +18,8 @@ class AliaAgent {
 
     private val TAG = "AliaAgent"
     
-    // Groq / OpenAI-compatible API Key configuration
-    private val apiKey = ""
+    // Groq / OpenAI-compatible API Key configuration (loaded from local.properties via BuildConfig)
+    private val apiKey = BuildConfig.GROQ_API_KEY
     
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
