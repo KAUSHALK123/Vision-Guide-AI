@@ -14,6 +14,7 @@ class VisionOverlayView(context: Context, attrs: AttributeSet?) : View(context, 
 
     private var currentPlan: PathPlan? = null
     private var obstacles: List<NavigationMemory.TrackedObstacle> = emptyList()
+    private var stopReason: String? = null
     
     private var rollDegrees = 0f
     private var pitchDegrees = 0f
@@ -50,9 +51,10 @@ class VisionOverlayView(context: Context, attrs: AttributeSet?) : View(context, 
 
     private val corridorPath = Path()
 
-    fun updateData(plan: PathPlan, obstacles: List<NavigationMemory.TrackedObstacle>) {
+    fun updateData(plan: PathPlan, obstacles: List<NavigationMemory.TrackedObstacle>, stopReason: String? = null) {
         this.currentPlan = plan
         this.obstacles = obstacles
+        this.stopReason = stopReason
         invalidate()
     }
     
@@ -91,6 +93,34 @@ class VisionOverlayView(context: Context, attrs: AttributeSet?) : View(context, 
 
         // 3. Floating Hazard Indicators
         drawHazardMarkers(canvas, w, h)
+
+        // 4. Step A Debug: Show why path is red
+        stopReason?.let { reason ->
+            val bgPaint = Paint().apply {
+                color = Color.argb(200, 180, 0, 0)
+                style = Paint.Style.FILL
+            }
+            val textPaint = Paint().apply {
+                color = Color.WHITE
+                textSize = 42f
+                isFakeBoldText = true
+                textAlign = Paint.Align.CENTER
+                isAntiAlias = true
+            }
+            val textWidth = textPaint.measureText(reason)
+            val cx = w / 2f
+            val cy = h * 0.22f
+            canvas.drawRoundRect(
+                cx - textWidth / 2f - 28f,
+                cy - 44f,
+                cx + textWidth / 2f + 28f,
+                cy + 18f,
+                16f,
+                16f,
+                bgPaint
+            )
+            canvas.drawText(reason, cx, cy, textPaint)
+        }
     }
 
     private fun drawGroundGrid(canvas: Canvas, w: Float, h: Float) {

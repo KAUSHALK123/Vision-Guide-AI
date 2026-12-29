@@ -237,6 +237,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             pathPlanner.planPath(trackedObstacles)
                         }
 
+                        val stopReason: String? = when {
+                            isBlocked -> "RED: DARK / BLOCKED"
+                            isWall -> "RED: BLANK SURFACE"
+                            rawPlan.suggestedAction == Action.STOP_IMMEDIATELY || rawPlan.isCollisionImminent -> {
+                                val blocker = trackedObstacles
+                                    .filter { it.distance < 4.5f && it.rect.centerX() in 0.25f..0.75f }
+                                    .minByOrNull { it.distance }
+                                    ?: trackedObstacles.minByOrNull { it.distance }
+                                if (blocker != null) {
+                                    "RED: BOX [${blocker.label} ${String.format("%.1f", blocker.distance)}ft]"
+                                } else {
+                                    "RED: COLLISION / UNKNOWN"
+                                }
+                            }
+                            else -> null
+                        }
+                        if (stopReason != null) {
+                            android.util.Log.d("PathDebug", "$stopReason | isBlocked=$isBlocked | isWall=$isWall | tracked=${trackedObstacles.size}")
+                        }
+
                         // 1 second (~25 frames) of consecutive clear frames required for GREEN lane (Action.MOVE_FORWARD)
                         if (rawPlan.suggestedAction == Action.STOP_IMMEDIATELY || rawPlan.isCollisionImminent || isBlocked || isWall) {
                             clearFramesCount = 0
@@ -265,7 +285,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                         runOnUiThread {
                             visionOverlay.updateOrientation(0f, 0f)
-                            visionOverlay.updateData(plan, trackedObstacles)
+                            visionOverlay.updateData(plan, trackedObstacles, stopReason)
                         }
                     } catch (e: Exception) {
                         e.printStackTrace()
